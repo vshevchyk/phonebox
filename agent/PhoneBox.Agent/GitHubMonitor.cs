@@ -9,7 +9,7 @@ public sealed record GhSnapshot(string? User, int Notifications, IReadOnlyList<G
     long? UpdatedAt, string? Error);
 
 /// <summary>Collects a pull request and notification summary through the GitHub CLI (gh) every 3 minutes.</summary>
-public sealed class GitHubMonitor(ILogger<GitHubMonitor> log) : BackgroundService
+public sealed class GitHubMonitor(ILogger<GitHubMonitor> log, ConfigStore? config = null) : BackgroundService
 {
     private const string Query = """
         query {
@@ -34,19 +34,41 @@ public sealed class GitHubMonitor(ILogger<GitHubMonitor> log) : BackgroundServic
     private volatile GhSnapshot? _snap;
     public GhSnapshot? Snapshot() => _snap;
 
+    internal bool Shown() => config is null || config.Get().Widgets(enabledPagesOnly: true).Any(w => w.Type == "github");
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         await Task.Delay(3000, ct);
+        var refreshAt = 0L;
         while (!ct.IsCancellationRequested)
         {
-            try { _snap = await Fetch(ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-            catch (Exception ex)
+            if (!Shown())
             {
-                log.LogDebug("github: {Msg}", ex.Message);
-                _snap = (_snap ?? new GhSnapshot(null, 0, [], [], null, null)) with { Error = ex.Message };
+                _snap = null;
+                refreshAt = 0;
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                continue;
             }
-            await Wake.Delay(TimeSpan.FromMinutes(3), ct);
+
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (now >= refreshAt)
+            {
+                try
+                {
+                    var snapshot = await Fetch(ct);
+                    _snap = Shown() ? snapshot : null;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    log.LogDebug("github: {Msg}", ex.Message);
+                    _snap = Shown()
+                        ? (_snap ?? new GhSnapshot(null, 0, [], [], null, null)) with { Error = ex.Message }
+                        : null;
+                }
+                refreshAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + (long)TimeSpan.FromMinutes(3).TotalMilliseconds;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
         }
     }
 

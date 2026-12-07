@@ -860,7 +860,7 @@ public sealed partial class SessionMonitor(ILogger<SessionMonitor> log, ConfigSt
     private static long? Long(JsonElement e, string p) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var l) ? l : null;
 }
 
-/// <summary>The "work" data the phone gets, on the live stream and on the polling path alike: sessions and GitHub.</summary>
+/// <summary>The "work" data the phone gets, on the live stream and on the polling path alike.</summary>
 public static class WorkFeed
 {
     // The WorkBuddy facts the phone's self-check card shows: whether the hook is installed in
@@ -868,10 +868,12 @@ public static class WorkFeed
     // the user's home folder), and the approval and session switches from the config (booleans
     // again; the config file itself never leaves this computer). WorkBuddy rows are only sent
     // while sessions are shared, so the switches ride along every "work" frame for the card to read.
-    public static object Build(SessionMonitor sessions, GitHubMonitor gh, WorkBuddyConfig? workbuddy = null, bool hookInstalled = false) => new
+    public static object Build(SessionMonitor sessions, GitHubMonitor gh, WorkBuddyConfig? workbuddy = null,
+        bool hookInstalled = false, GitLabMonitor? gitlab = null) => new
     {
         sessions = sessions.Snapshot(),
         github = gh.Snapshot(),
+        gitlab = gitlab?.Snapshot(),
         workbuddy = workbuddy is null ? null : new { installed = hookInstalled, approvals = workbuddy.PhoneApprovals, sessions = workbuddy.Sessions },
     };
 }
