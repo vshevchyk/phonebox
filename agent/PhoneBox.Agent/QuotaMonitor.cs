@@ -991,8 +991,23 @@ public sealed partial class QuotaMonitor(ConfigStore config, ILogger<QuotaMonito
         var root = CodexSessionsRoot;
         if (!Directory.Exists(root)) return null;
 
-        var files = new DirectoryInfo(root).EnumerateFiles("rollout-*.jsonl", SearchOption.AllDirectories);
-        foreach (var f in files.OrderByDescending(f => f.LastWriteTimeUtc).Take(5))
+        var files = new DirectoryInfo(root).EnumerateFiles("rollout-*.jsonl", SearchOption.AllDirectories)
+            .OrderByDescending(f => f.LastWriteTimeUtc).Take(5).ToList();
+        // Each read takes the last 1 MB of a log twice (byte[] and string on the large object heap); while no session
+        // log changed, the reading from last time still holds.
+        var signature = string.Join("|", files.Select(f => $"{f.FullName}:{f.Length}:{f.LastWriteTimeUtc.Ticks}"));
+        if (_codexRead is { } cached && signature == _codexReadFor) return cached;
+        var reading = ReadCodexFrom(files);
+        (_codexRead, _codexReadFor) = (reading, signature);
+        return reading;
+    }
+
+    private QuotaProvider? _codexRead;
+    private string? _codexReadFor;
+
+    private static QuotaProvider ReadCodexFrom(List<FileInfo> files)
+    {
+        foreach (var f in files)
         {
             var line = LastLineWith(f.FullName, "\"rate_limits\"");
             if (line is null) continue;

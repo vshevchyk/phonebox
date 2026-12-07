@@ -15,7 +15,15 @@
     <Description>PhoneBox desktop agent: feeds the PhoneBox Android desk panel over USB or Wi-Fi.</Description>
     <Version>0.10.2</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The Web SDK turns Server GC on: one heap per core, which on a 10-core Mac held 1.3 GB committed for a 16 MB live
+         heap. A tray agent wants the workstation GC, and ConserveMemory lets it compact a fragmented LOH. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 
   <PropertyGroup Condition="$(TargetFramework.Contains('-windows'))">
     <!-- no console window; lives in the system tray -->

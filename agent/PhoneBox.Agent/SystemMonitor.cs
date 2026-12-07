@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -271,7 +272,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         cts.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            var text = await p.StandardOutput.ReadToEndAsync(cts.Token);
+            var text = await ReadIoregAsync(p.StandardOutput, cts.Token);
             await p.WaitForExitAsync(cts.Token);
             return text;
         }
@@ -281,6 +282,45 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
             if (ct.IsCancellationRequested) throw;
             return "";
         }
+    }
+
+    /// <summary>
+    /// The ioreg text without its <c>"IOReportLegend"</c> lines: on Apple silicon that one line is ~42 K characters, which
+    /// put the whole output (and the entry split from it) on the large object heap every 2 s. Nothing parses the legend.
+    /// The text is filtered while it streams, so the long line itself is never built either.
+    /// </summary>
+    internal static async Task<string> ReadIoregAsync(TextReader reader, CancellationToken ct)
+    {
+        const string Legend = "\"IOReportLegend\"";
+        var output = new StringBuilder();
+        var line = new StringBuilder();     // the current line, while it may still turn out to be a legend line
+        var skipping = false; var passing = false;
+        var buffer = new char[4096];
+        int n;
+        while ((n = await reader.ReadAsync(buffer.AsMemory(), ct)) > 0)
+        {
+            foreach (var ch in buffer.AsSpan(0, n))
+            {
+                if (ch == '\n')
+                {
+                    if (!skipping) output.Append(line).Append('\n');
+                    line.Clear(); skipping = passing = false;
+                    continue;
+                }
+                if (skipping) continue;
+                if (passing) { output.Append(ch); continue; }
+                line.Append(ch);
+                if (ch is ' ' or '|' && line.Length <= 256) continue; // still the indent
+                var start = 0;
+                while (start < line.Length && line[start] is ' ' or '|') start++;
+                var head = line.Length - start;
+                if (head < Legend.Length && Legend.AsSpan(0, head).SequenceEqual(line.ToString(start, head))) continue;
+                if (head >= Legend.Length && line.ToString(start, Legend.Length) == Legend) { skipping = true; continue; }
+                output.Append(line); line.Clear(); passing = true;
+            }
+        }
+        if (!skipping) output.Append(line);
+        return output.ToString();
     }
 
     /// <summary>A graphics card with memory of its own on the PCI bus. <c>Vendor</c> is its PCI vendor id (0x1002 AMD, 0x8086 Intel), 0 when unknown.</summary>
